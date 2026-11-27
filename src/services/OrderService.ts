@@ -7,18 +7,30 @@ import { ProductFactory } from '../domain/ProductFactory';
 import { IProductRepository } from '../repositories/IProductRepository';
 import { IOrderRepository } from '../repositories/IOrderRepository';
 import { PaymentMethodRegistry } from '../payments/PaymentMethodRegistry';
-import { NotificationService } from './NotificationService';
+import { IOrderQueue } from '../queues/IOrderQueue';
 
 @injectable()
 export class OrderService {
   constructor(
-    @inject(TYPES.ProductRepository) private products: IProductRepository,
-    @inject(TYPES.OrderRepository) private orders: IOrderRepository,
-    @inject(PaymentMethodRegistry) private payments: PaymentMethodRegistry,
-    @inject(NotificationService) private notification: NotificationService,
+    @inject(TYPES.ProductRepository)
+    private products: IProductRepository,
+
+    @inject(TYPES.OrderRepository)
+    private orders: IOrderRepository,
+
+    @inject(PaymentMethodRegistry)
+    private payments: PaymentMethodRegistry,
+
+    @inject(TYPES.OrderQueue)
+    private orderQueue: IOrderQueue,
   ) {}
 
-  async placeOrder(customer: string, items: OrderItem[], paymentMethod: string, paymentDetails: any) {
+  async placeOrder(
+    customer: string,
+    items: OrderItem[],
+    paymentMethod: string,
+    paymentDetails: any
+  ) {
     if (!items || items.length === 0) {
       logger.error('Tentativa de pedido sem itens');
       throw new ValidationError('Carrinho vazio');
@@ -26,30 +38,66 @@ export class OrderService {
 
     let total = 0;
     const lines: OrderLine[] = [];
+
     for (const item of items) {
       const data = await this.products.findById(item.productId);
-      if (!data) throw new ValidationError(`Produto ${item.productId} não encontrado`);
+
+      if (!data) {
+        throw new ValidationError(
+          `Produto ${item.productId} não encontrado`
+        );
+      }
 
       const product = ProductFactory.create(data);
-      total += product.price * item.quantity + product.calculateFreight();
-      lines.push({ productId: product.id, name: product.name, price: product.price, quantity: item.quantity });
+
+      total += product.price * item.quantity +
+        product.calculateFreight();
+
+      lines.push({
+        productId: product.id,
+        name: product.name,
+        price: product.price,
+        quantity: item.quantity
+      });
     }
 
     const payment = this.payments.get(paymentMethod);
-    if (!payment) throw new ValidationError('Método de pagamento não suportado');
+
+    if (!payment) {
+      throw new ValidationError(
+        'Método de pagamento não suportado'
+      );
+    }
+
     await payment.process(total, paymentDetails);
 
-    const order = await this.orders.create(customer, lines, total);
+    const order = await this.orders.create(
+      customer,
+      lines,
+      total
+    );
 
-    const emailPreview = await this.notification.orderConfirmed(order);
-    logger.info(`Email enviado: ${emailPreview}`);
+    await this.orderQueue.publish(order);
 
-    return { orderId: order.id, total, emailPreview };
+    logger.info(
+      `Pedido #${order.id} publicado na fila de e-mail`
+    );
+
+    return {
+      orderId: order.id,
+      total
+    };
   }
 
   async getOrder(id: number) {
-    const order = Number.isInteger(id) ? await this.orders.findById(id) : null;
-    if (!order) throw new NotFoundError('Pedido não encontrado');
+    const order = Number.isInteger(id)
+      ? await this.orders.findById(id)
+      : null;
+
+    if (!order) {
+      throw new NotFoundError('Pedido não encontrado');
+    }
+
     return order;
   }
 }
