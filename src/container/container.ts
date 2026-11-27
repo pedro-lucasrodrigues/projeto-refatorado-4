@@ -17,10 +17,14 @@ import { PaymentMethodRegistry } from '../payments/PaymentMethodRegistry';
 import { NotificationService } from '../services/NotificationService';
 import { OrderService } from '../services/OrderService';
 import { OrderController } from '../controllers/OrderController';
+import { IOrderQueue } from '../queues/IOrderQueue';
+import { RedisOrderQueue } from '../queues/RedisOrderQueue';
 
 const isTest = process.env.APP_ENV === 'test';
 
 export const container = new Container();
+
+container.bind<IOrderQueue>(TYPES.OrderQueue).to(RedisOrderQueue).inSingletonScope();
 
 container.bind<PrismaClient>(TYPES.Prisma).toConstantValue(new PrismaClient());
 container.bind<IProductRepository>(TYPES.ProductRepository).to(PrismaProductRepository).inSingletonScope();
